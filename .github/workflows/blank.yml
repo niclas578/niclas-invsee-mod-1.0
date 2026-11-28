@@ -1,0 +1,77 @@
+package de.niclas.invsee;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
+import net.minecraft.text.Text;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class NiclasInvseeMod implements ClientModInitializer {
+
+    private static String lastOpponent = "";
+    private static long lastAutoTriggerTime = 0;
+    private static KeyBinding invseeKey;
+
+    // Passt auf typische Actionbar-Texte wie "Gegner: SpielerName" oder "Queue: SpielerName"
+    // Muss ggf. an das exakte Format vom HugoSMP angepasst werden!
+    private static final Pattern NAME_PATTERN = Pattern.compile("(?:Gegner|vs\\.?|Queue|Match):\\s*([a-zA-Z0-9_]{3,16})", Pattern.CASE_INSENSITIVE);
+
+    @Override
+    public void onInitializeClient() {
+        // Taste (Standard: V) registrieren, falls man es manuell per Knopf öffnen will
+        invseeKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.niclasinvsee.open",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_V,
+                "category.niclasinvsee"
+        ));
+
+        // 1. Actionbar (Nachrichten unten über der Hotbar) überwachen
+        ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+            if (overlay) { // overlay == true bedeutet Actionbar
+                String rawText = stripFormatting(message.getString());
+                checkAndTrigger(rawText);
+            }
+        });
+
+        // 2. Tastendruck abfragen (falls du es manuell per Knopf auslösen möchtest)
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (invseeKey.wasPressed()) {
+                if (!lastOpponent.isEmpty() && client.player != null) {
+                    client.player.networkHandler.sendChatCommand("invsee " + lastOpponent);
+                }
+            }
+        });
+    }
+
+    private void checkAndTrigger(String actionbarText) {
+        Matcher matcher = NAME_PATTERN.matcher(actionbarText);
+        if (matcher.find()) {
+            String foundName = matcher.group(1);
+            MinecraftClient client = MinecraftClient.getInstance();
+
+            if (client.player != null && !foundName.equalsIgnoreCase(client.player.getName().getString())) {
+                lastOpponent = foundName;
+
+                // Automatisches Ausführen (mit 5 Sekunden Cooldown, damit es nicht spamt)
+                long now = System.currentTimeMillis();
+                if (now - lastAutoTriggerTime > 5000) {
+                    lastAutoTriggerTime = now;
+                    client.player.networkHandler.sendChatCommand("invsee " + foundName);
+                }
+            }
+        }
+    }
+
+    // Entfernt Minecraft-Farbcodes (§a, §l etc.)
+    private String stripFormatting(String input) {
+        return input.replaceAll("§[0-9a-fk-or]", "");
+    }
+}
